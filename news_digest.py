@@ -11,8 +11,9 @@ FEEDS = {
 }
 PER_FEED = 12
 TOP_N = 10
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 API_KEY = os.environ["GEMINI_API_KEY"]
+BASE = "https://generativelanguage.googleapis.com/v1beta"
+HEADERS = {"x-goog-api-key": API_KEY, "Content-Type": "application/json"}
 
 
 def clean(text):
@@ -42,6 +43,56 @@ def fetch_items():
     return items
 
 
+def candidate_models():
+    """Google theke ekhon available flash model-er list ane, notun gulo age."""
+    names = []
+    forced = os.environ.get("GEMINI_MODEL")
+    if forced:
+        names.append(forced)
+    try:
+        r = requests.get(f"{BASE}/models", headers=HEADERS,
+                         params={"pageSize": 100}, timeout=30)
+        r.raise_for_status()
+        found = []
+        for m in r.json().get("models", []):
+            n = m["name"].replace("models/", "")
+            ok = "generateContent" in m.get("supportedGenerationMethods", [])
+            bad = any(x in n for x in ("lite", "image", "tts", "live", "audio", "embedding", "thinking"))
+            if ok and "flash" in n and not bad:
+                found.append(n)
+        names += sorted(found, reverse=True)
+    except Exception as ex:
+        print(f"model list paoa gelo na: {ex}")
+    return names[:6]
+
+
+def ask_gemini(prompt):
+    last_error = None
+    for model in candidate_models():
+        try:
+            r = requests.post(
+                f"{BASE}/models/{model}:generateContent",
+                headers=HEADERS,
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"responseMimeType": "application/json"},
+                },
+                timeout=120,
+            )
+            if r.status_code != 200:
+                print(f"{model}: {r.status_code} {r.text[:200]}")
+                last_error = f"{model}: {r.status_code}"
+                continue
+            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            text = re.sub(r"^```(?:json)?|```$", "", text.strip()).strip()
+            print(f"model used: {model}")
+            return json.loads(text)
+        except Exception as ex:
+            print(f"{model}: {ex}")
+            last_error = str(ex)
+    raise RuntimeError(f"kono model kaj korlo na. last error: {last_error}")
+
+
 def analyse(items):
     listing = "\n".join(
         f"[{i['id']}] ({i['source']}) {i['title']} - {i['summary']}" for i in items
@@ -52,19 +103,7 @@ Proti khobor er jonno shohoj Bangla-y likho. Shudhu JSON array return koro, onno
 
 Khobor:
 {listing}"""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
-    r = requests.post(
-        url,
-        params={"key": API_KEY},
-        json={
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"},
-        },
-        timeout=120,
-    )
-    r.raise_for_status()
-    text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    return ask_gemini(prompt)
 
 
 def render(picks, items, date_str):
