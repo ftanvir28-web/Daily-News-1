@@ -1,0 +1,29 @@
+name: Daily News Digest
+
+on:
+  schedule:
+    - cron: "0 1 * * *"   # UTC 01:00 = Dhaka shokal 7:00
+  workflow_dispatch:       # haat diye chalanor button
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python news_digest.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      - name: Commit result
+        run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
+          git add docs
+          git commit -m "Digest $(date -u +%F)" || echo "nothing to commit"
+          git push
